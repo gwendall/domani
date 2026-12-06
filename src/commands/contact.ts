@@ -43,7 +43,7 @@ async function contactView(options: { json?: boolean; fields?: string }): Promis
   if (!data.has_contact) {
     console.log(`  ${S.warning} ${pc.yellow("No contact info set.")} Run ${pc.bold("domani contact set")} to add.`);
     blank();
-    console.log(`  ${pc.dim("Contact info is required before purchasing domains.")}`);
+    console.log(`  ${pc.dim("Contact info is optional for purchases and required before domain transfers.")}`);
     blank();
     return;
   }

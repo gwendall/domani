@@ -847,7 +847,7 @@ program
 
 program
   .command("contact [action]")
-  .description("View or set WHOIS contact info (required for purchases)")
+  .description("View or set WHOIS contact info (optional for purchases, required for transfers)")
   .addHelpText("after", `
 Examples:
   domani contact                        # view current contact info
