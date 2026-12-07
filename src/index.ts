@@ -70,18 +70,39 @@ program
     outputError: (str, write) => {
       // Strip Commander's "error: " prefix, we'll reformat it
       const msg = str.replace(/^error:\s*/i, "").trimEnd();
+      const sub = process.argv.slice(2).find((a) => !a.startsWith("-"));
+      const helpCmd = sub ? `domani ${sub} --help` : "domani --help";
+      const wantJson = process.argv.includes("--json") || !process.stdout.isTTY;
+      if (wantJson) {
+        const payload = {
+          error: msg,
+          code: "cli_usage_error",
+          hint: `Run '${helpCmd}' to see available options.`,
+        };
+        process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`);
+        return;
+      }
       write(`${pc.red("✗")} ${msg}\n`);
       // Suggest help for unknown option / missing argument errors
-      if (/unknown option|missing required|expected argument/i.test(msg)) {
-        const sub = process.argv[2];
-        const helpCmd = sub && !sub.startsWith("-") ? `domani ${sub} --help` : "domani --help";
+      if (/unknown option|missing required|expected argument|unknown command/i.test(msg)) {
         write(`${pc.dim(`  Run \`${helpCmd}\` to see available options.`)}\n`);
       }
     },
   })
   .hook("preAction", async (thisCommand, actionCommand) => {
     const opts = thisCommand.opts();
-    if (opts.apiUrl) setApiUrlOverride(opts.apiUrl);
+    const jsonMode = !!(process.argv.includes("--json") || !process.stdout.isTTY);
+    if (opts.apiUrl) {
+      try {
+        setApiUrlOverride(opts.apiUrl);
+      } catch (err) {
+        fail(err instanceof Error ? err.message : String(err), {
+          code: "validation_error",
+          hint: "Pass an https:// API URL (or http://localhost:<port> for local development).",
+          json: jsonMode,
+        });
+      }
+    }
     for (const [label, name] of [["--account", opts.account], ["DOMANI_ACCOUNT", process.env.DOMANI_ACCOUNT]]) {
       if (name && !isValidAccountName(name)) {
         fail(`Invalid ${label} name: ${name}`, { code: "validation_error", hint: "Use letters, digits, dot, dash or underscore (up to 63 characters)" });
@@ -204,6 +225,7 @@ program
 program
   .command("cancel")
   .description("Cancel your paid subscription (access continues until end of billing period)")
+  .option("--yes", "Confirm cancellation (required in non-interactive / --json mode)")
   .option("--json", "Output as JSON")
   .action(cancel);
 
@@ -215,9 +237,9 @@ program
 
 program
   .command("token")
-  .description("Print your API key (masked on a terminal; --reveal for the full key)")
+  .description("Print your API key (masked by default; pass --reveal for the full key)")
   .option("--json", "Output as JSON")
-  .option("--reveal", "Print the full key even on an interactive terminal")
+  .option("--reveal", "Print the full unmasked key")
   .action(token);
 
 program
@@ -350,6 +372,7 @@ program
   .option("--years <n>", "Registration years (1-10, default 1)")
   .option("--max-price <usd>", "Ceiling for the domain charge (default: the listed price)")
   .option("--payment-method <method>", "card, usdc, or balance")
+  .option("--yes", "Confirm purchase (required in non-interactive / --json mode)")
   .option("--dry-run", "Show what would happen without executing")
   .option("--json", "Output as JSON")
   .option("--fields <fields>", "Filter JSON output fields (comma-separated)")
@@ -375,8 +398,10 @@ Examples:
 program
   .command("transfer <domain>")
   .description("Transfer a domain from another registrar")
-  .option("--auth-code <code>", "EPP/auth code from current registrar")
-  .option("--yes", "Skip confirmation prompt")
+  .option("--auth-code <code>", "EPP/auth code from current registrar (prefer --auth-code-env to avoid ps/history exposure)")
+  .option("--auth-code-env <name>", "Read the EPP/auth code from this environment variable")
+  .option("--max-price <usd>", "Ceiling for the transfer charge in USD")
+  .option("--yes", "Skip confirmation prompt (required in non-interactive / --json mode)")
   .option("--watch", "If not eligible: poll until the lock lifts and continue, or register a server watch (email + webhook) for a dated wait")
   .option("--dry-run", "Show what would happen without executing")
   .option("--json", "Output as JSON")
@@ -727,6 +752,7 @@ Examples:
   .option("--limit <n>", "Limit results")
   .option("--cursor <cursor>", "Opaque pagination or synchronization cursor")
   .option("--check", "Verify email DNS health (MX, SPF, DKIM, DMARC)")
+  .option("--yes", "Confirm destructive actions such as mailbox deletion (required in non-interactive / --json mode)")
   .option("--dry-run", "Show what would happen without executing")
   .option("--json", "Output as JSON")
   .option("--fields <fields>", "Filter JSON output fields (comma-separated)")
@@ -789,6 +815,7 @@ program
   .option("--name <name>", "Record name (e.g. www, @, _dmarc)")
   .option("--value <value>", "Record value")
   .option("--file <path>", "Snapshot file path (for restore)")
+  .option("--yes", "Confirm destructive DNS deletions (required in non-interactive / --json mode)")
   .option("--dry-run", "Show what would happen without executing")
   .option("--json", "Output as JSON")
   .option("--fields <fields>", "Filter JSON output fields (comma-separated)")

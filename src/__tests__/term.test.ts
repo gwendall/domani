@@ -194,14 +194,14 @@ describe("buy and search against a stubbed API", () => {
 
   it("--years longer than the minimum is sent and capped at its own total", async () => {
     reset(() => sse([["available", { domain: "doobeedoo.ai", years: 3 }], ["registered", { domain: "doobeedoo.ai", years: 3 }]]));
-    await buy(["doobeedoo.ai"], { json: true, years: "3" });
+    await buy(["doobeedoo.ai"], { json: true, yes: true, years: "3" });
     assert.deepEqual(posted, [{ domain: "doobeedoo.ai", years: 3, max_price: 254.1 }]);
     assert.equal(lastJson().years, 3);
   });
 
   it("without --years the buy leaves years to the server and caps at the minimum term's total", async () => {
     reset(() => sse([["registered", { domain: "doobeedoo.ai", years: 2 }]]));
-    await buy(["doobeedoo.ai"], { json: true });
+    await buy(["doobeedoo.ai"], { json: true, yes: true });
     assert.deepEqual(posted, [{ domain: "doobeedoo.ai", max_price: 169.4 }]);
   });
 
@@ -227,7 +227,7 @@ describe("buy and search against a stubbed API", () => {
 
   it("a bulk buy puts each name at its own minimum and caps the order at the sum of the terms", async () => {
     reset(() => json({ results: [{ domain: "doobeedoo.ai", success: true }, { domain: "doobeedoo.com", success: true }], summary: { succeeded: 2, failed: 0 } }));
-    await buy(["doobeedoo.ai", "doobeedoo.com"], { json: true });
+    await buy(["doobeedoo.ai", "doobeedoo.com"], { json: true, yes: true });
     assert.deepEqual(posted, [{ domains: ["doobeedoo.ai", "doobeedoo.com"], max_price: 183.9 }]);
   });
 
@@ -259,7 +259,7 @@ describe("buy and search against a stubbed API", () => {
     // Search knew no minimum, so only the server can refuse.
     byName["doobeedoo.ai"] = { ...ai, min_years: undefined, min_term_price: undefined };
     try {
-      await assert.rejects(buy(["doobeedoo.ai"], { json: true, years: "1" }), exits);
+      await assert.rejects(buy(["doobeedoo.ai"], { json: true, yes: true, years: "1" }), exits);
     } finally {
       byName["doobeedoo.ai"] = ai;
     }

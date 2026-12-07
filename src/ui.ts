@@ -86,7 +86,7 @@ export function errorMessage(msg: string, hint?: string): void {
 // ── Spinner ───────────────────────────────────────────
 // Returns a no-op spinner when disabled (e.g. --json mode)
 // so commands don't pollute structured output with ANSI codes.
-import { spinner } from "@clack/prompts";
+import { confirm as clackConfirm, isCancel, spinner } from "@clack/prompts";
 
 type Spinner = ReturnType<typeof spinner>;
 const noop: Spinner = { start: () => {}, stop: () => {}, message: () => {} } as Spinner;
@@ -170,32 +170,74 @@ export function jsonOut(data: unknown, fields?: string): void {
 }
 
 function pick(obj: Record<string, unknown>, keys: string[]): Record<string, unknown> {
-  const result: Record<string, unknown> = {};
-  for (const key of keys) {
-    if (key in obj) result[key] = obj[key];
-  }
-  // If no top-level keys matched, apply filter to array values inside the object.
-  // This lets `--fields type,value` filter elements of `records: [...]`.
-  if (Object.keys(result).length === 0) {
+  const topMatched = keys.filter((key) => key in obj);
+
+  // Check if an array property inside the object (e.g. `results`, `domains`, `records`)
+  // matches more of the requested fields than top-level keys (prevents `search --fields domain,available`
+  // from colliding with top-level scalar `available` count and dropping `results[]`).
+  if (topMatched.length < keys.length) {
+    const arrayPicked: Record<string, unknown> = {};
+    let maxItemMatches = 0;
     for (const [key, value] of Object.entries(obj)) {
-      if (Array.isArray(value) && value.length > 0 && typeof value[0] === "object") {
-        const filtered = value.map((item: Record<string, unknown>) => {
-          const picked: Record<string, unknown> = {};
-          for (const k of keys) {
-            if (k in item) picked[k] = item[k];
-          }
-          return picked;
-        });
-        if (Object.keys(filtered[0]).length > 0) result[key] = filtered;
+      if (Array.isArray(value) && value.length > 0 && value[0] && typeof value[0] === "object") {
+        const firstMatches = keys.filter((k) => k in (value[0] as Record<string, unknown>)).length;
+        if (firstMatches > 0) {
+          maxItemMatches = Math.max(maxItemMatches, firstMatches);
+          arrayPicked[key] = value.map((item: Record<string, unknown>) => {
+            const picked: Record<string, unknown> = {};
+            for (const k of keys) {
+              if (k in item) picked[k] = item[k];
+            }
+            return picked;
+          });
+        }
       }
     }
+    if (maxItemMatches > topMatched.length) {
+      return arrayPicked;
+    }
+  }
+
+  const result: Record<string, unknown> = {};
+  for (const key of topMatched) {
+    result[key] = obj[key];
   }
   return result;
 }
 
-/** Returns true if confirmation should be skipped (--yes, --json, or non-TTY implies --yes) */
+/** Returns true if interactive price-change prompt cannot be shown (--yes, --json, or non-TTY). */
 export function skipConfirm(options: { yes?: boolean; json?: boolean }): boolean {
   return !!(options.yes || isJsonOutput(options));
+}
+
+/**
+ * Confirmation gate for spend and destructive commands.
+ * - With `--yes`: returns true immediately.
+ * - In non-TTY or `--json` mode WITHOUT `--yes`: fails closed with `confirmation_required`
+ *   so agents and scripts never accidentally spend money or delete data.
+ * - In interactive TTY: prompts via clack confirm and returns false if cancelled.
+ */
+export async function requireConfirm(
+  message: string,
+  options: { yes?: boolean; json?: boolean; fields?: string },
+  actionHint?: string,
+): Promise<boolean> {
+  if (options.yes) return true;
+  const jsonMode = isJsonOutput(options);
+  if (jsonMode || !isTTY) {
+    fail("Confirmation required in non-interactive mode", {
+      code: "confirmation_required",
+      hint: actionHint ?? "Re-run with --yes to confirm this action, or pass --dry-run to preview.",
+      json: jsonMode,
+      fields: options.fields,
+    });
+  }
+  const ok = await clackConfirm({ message });
+  if (!ok || isCancel(ok)) {
+    console.log(`  ${pc.dim("Cancelled.")}`);
+    return false;
+  }
+  return true;
 }
 
 /** " as work (me@acme.com)" for the confirmation of an action that charges, so nobody pays from the wrong account. */
@@ -256,7 +298,17 @@ const FIX_COMMANDS: Record<string, string> = {
   contact_required: "domani contact set",
 };
 
+function extractMissingScope(msg: string, hint?: string): string | undefined {
+  for (const text of [msg, hint || ""]) {
+    const m = text.match(/['"]([a-z][a-z0-9_-]*:[a-z][a-z0-9_-]*)['"]/i)
+      ?? text.match(/Missing required scope:\s*([a-z][a-z0-9_-]*:[a-z][a-z0-9_-]*)/i);
+    if (m) return m[1];
+  }
+  return undefined;
+}
+
 function inferCode(msg: string, status?: number, fixUrl?: string): string {
+  if (status === 403 && /scope/i.test(msg)) return "insufficient_scope";
   if (status === 401 || status === 403) return "auth_required";
   if (status === 402 || fixUrl) return "payment_required";
   if (status === 404) return "not_found";
@@ -269,17 +321,24 @@ function inferCode(msg: string, status?: number, fixUrl?: string): string {
 
 export function fail(msg: string | undefined, opts?: FailOptions): never {
   const resolvedMsg = msg || `Request failed${opts?.status ? ` (${opts.status})` : ""}`;
-  const code = opts?.code || inferCode(resolvedMsg, opts?.status, opts?.fixUrl);
-  const fixCommand = opts?.fixCommand || FIX_COMMANDS[code];
+  const rawCode = opts?.code || inferCode(resolvedMsg, opts?.status, opts?.fixUrl);
+  const code = rawCode === "INSUFFICIENT_SCOPE" ? "insufficient_scope" : rawCode;
+  const missingScope = code === "insufficient_scope" ? extractMissingScope(resolvedMsg, opts?.hint) : undefined;
+  const fixCommand = opts?.fixCommand
+    || (code === "insufficient_scope" && missingScope ? `domani login --scopes ${missingScope}` : FIX_COMMANDS[code]);
+  const resolvedHint = code === "insufficient_scope" && missingScope && opts?.hint?.includes("POST /api/auth/cli")
+    ? `This token lacks '${missingScope}'. Re-authenticate with 'domani login --scopes ${missingScope}' or create a token with that scope.`
+    : opts?.hint;
 
   if (opts?.json) {
     const out: Record<string, unknown> = { error: resolvedMsg, code, ...opts.data };
-    if (opts.hint) out.hint = opts.hint;
+    if (missingScope && !("required_scope" in out)) out.required_scope = missingScope;
+    if (resolvedHint) out.hint = resolvedHint;
     if (fixCommand) out.fix_command = fixCommand;
     if (opts.fixUrl) out.fix_url = opts.fixUrl;
     jsonOut(out, opts.fields);
   } else {
-    errorMessage(resolvedMsg, opts?.hint);
+    errorMessage(resolvedMsg, resolvedHint);
     if (fixCommand) {
       console.error(`    ${pc.dim("Or run:")} ${pc.cyan(fixCommand)}`);
     } else if (opts?.fixUrl) {

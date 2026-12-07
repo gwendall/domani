@@ -17,6 +17,7 @@ import {
   jsonOut,
   dryRunOut,
   fail,
+  requireConfirm,
 } from "../ui.js";
 import { requireValidDomain } from "../validate.js";
 import { pickDomain } from "../prompt.js";
@@ -48,6 +49,7 @@ interface EmailOptions {
   domain?: string;
   slug?: string;
   check?: boolean;
+  yes?: boolean;
   dryRun?: boolean;
   json?: boolean;
   fields?: string;
@@ -941,6 +943,13 @@ async function deleteMailboxCli(options: EmailOptions): Promise<void> {
   if (options.dryRun) {
     return dryRunOut("email_delete_mailbox", { domain, address: `${options.slug}@${domain}` }, options.json, options.fields);
   }
+
+  const confirmed = await requireConfirm(
+    `Delete mailbox ${pc.bold(`${options.slug}@${domain}`)} and all its messages permanently?`,
+    options,
+    `Re-run with --yes to permanently delete ${options.slug}@${domain} (or --dry-run to preview).`,
+  );
+  if (!confirmed) return;
 
   const s = createSpinner(!options.json);
   s.start(`Deleting ${options.slug}@${domain}`);

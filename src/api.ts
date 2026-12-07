@@ -1,5 +1,21 @@
 import { getApiUrl, getToken, CLI_VERSION } from "./config.js";
 import { ensurePaidPlan } from "./auth.js";
+import { fail, isTTY } from "./ui.js";
+
+async function safeFetch(url: string, init: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, init);
+  } catch (err) {
+    const cause = (err as { cause?: { code?: string; message?: string } })?.cause;
+    const detail = cause?.message || (err instanceof Error ? err.message : String(err));
+    const json = process.argv.includes("--json") || !isTTY;
+    fail(`Network request failed: ${detail}`, {
+      code: "network_error",
+      hint: `Check your network connection and API URL (${getApiUrl()}).`,
+      json,
+    });
+  }
+}
 
 /** Wrap response so .json() never throws on non-JSON bodies */
 function safeResponse(res: Response): Response {
@@ -33,7 +49,7 @@ export async function apiRequest(
   const token = getToken()!;
   const url = `${getApiUrl()}${path}`;
 
-  const res = await fetch(url, {
+  const res = await safeFetch(url, {
     ...options,
     headers: {
       Authorization: `Bearer ${token}`,
@@ -65,7 +81,7 @@ export async function publicRequest(
   const url = `${getApiUrl()}${path}`;
   const token = getToken();
 
-  const res = await fetch(url, {
+  const res = await safeFetch(url, {
     ...options,
     headers: {
       "Content-Type": "application/json",

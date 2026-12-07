@@ -92,14 +92,14 @@ describe("buy and renew against a stubbed API", () => {
 
   it("a bulk buy caps the charge at the total shown", async () => {
     reset(() => json({ results: [{ domain: "a.dev", success: true }, { domain: "b.dev", success: true }], summary: { succeeded: 2, failed: 0 } }));
-    await buy(["a.dev", "b.dev"], { json: true });
+    await buy(["a.dev", "b.dev"], { json: true, yes: true });
     assert.equal(postedBodies.length, 1);
     assert.equal(postedBodies[0].max_price, 9);
   });
 
   it("a bulk buy refused above the ceiling fails with the price and the flag that accepts it", async () => {
     reset(() => json(refusal, 400));
-    await assert.rejects(buy(["a.dev", "b.dev"], { json: true }), (err: unknown) => err instanceof Exit && err.code === 1);
+    await assert.rejects(buy(["a.dev", "b.dev"], { json: true, yes: true }), (err: unknown) => err instanceof Exit && err.code === 1);
     assert.equal(postedBodies.length, 1);
     const out = lastJson();
     assert.equal(out.code, "price_above_max");
@@ -109,19 +109,19 @@ describe("buy and renew against a stubbed API", () => {
 
   it("--max-price replaces the ceiling", async () => {
     reset(() => json({ results: [{ domain: "a.dev", success: true }, { domain: "b.dev", success: true }], summary: { succeeded: 2, failed: 0 } }));
-    await buy(["a.dev", "b.dev"], { json: true, maxPrice: "12.50" });
+    await buy(["a.dev", "b.dev"], { json: true, yes: true, maxPrice: "12.50" });
     assert.equal(postedBodies[0].max_price, 12.5);
   });
 
   it("a bulk buy that fails for another reason no longer ends silently", async () => {
     reset(() => json({ error: "Payment method required", code: "PAYMENT_REQUIRED" }, 402));
-    await assert.rejects(buy(["a.dev", "b.dev"], { json: true }), (err: unknown) => err instanceof Exit && err.code === 1);
+    await assert.rejects(buy(["a.dev", "b.dev"], { json: true, yes: true }), (err: unknown) => err instanceof Exit && err.code === 1);
     assert.equal(lastJson().error, "Payment method required");
   });
 
   it("a single buy refused in the stream fails with the price to accept", async () => {
     reset(() => sse([["checking", { domain: "a.dev" }], ["error", refusal]]));
-    await assert.rejects(buy(["a.dev"], { json: true }), (err: unknown) => err instanceof Exit && err.code === 1);
+    await assert.rejects(buy(["a.dev"], { json: true, yes: true }), (err: unknown) => err instanceof Exit && err.code === 1);
     assert.equal(postedBodies[0].max_price, 4.5);
     const out = lastJson();
     assert.equal(out.code, "price_above_max");
@@ -132,7 +132,7 @@ describe("buy and renew against a stubbed API", () => {
     // kiku.sh, 2026-10-16: the registrar with the listed price could not take it.
     const changed = { error: "a.dev costs $77.00 (renews at $77.00/year), above the $4.50 listed.", code: "PRICE_ABOVE_MAX", price: 77, listed_price: 4.5, renewal_price: 77 };
     reset(() => sse([["checking", { domain: "a.dev" }], ["error", changed]]));
-    await assert.rejects(buy(["a.dev"], { json: true }), (err: unknown) => err instanceof Exit && err.code === 1);
+    await assert.rejects(buy(["a.dev"], { json: true, yes: true }), (err: unknown) => err instanceof Exit && err.code === 1);
     const out = lastJson();
     assert.equal(out.code, "price_above_max");
     assert.equal(out.price, 77);
@@ -145,13 +145,13 @@ describe("buy and renew against a stubbed API", () => {
 
   it("a renewal caps the charge at the yearly price times the years", async () => {
     reset(() => json(renewed));
-    await renew("a.dev", { years: "3", json: true });
+    await renew("a.dev", { years: "3", json: true, yes: true });
     assert.deepEqual(postedBodies, [{ years: 3, max_price: 155.4 }]);
   });
 
   it("a renewal refused above the ceiling fails with the price and the flag that accepts it", async () => {
     reset(() => json(refusal, 400));
-    await assert.rejects(renew("a.dev", { json: true }), (err: unknown) => err instanceof Exit && err.code === 1);
+    await assert.rejects(renew("a.dev", { json: true, yes: true }), (err: unknown) => err instanceof Exit && err.code === 1);
     assert.equal(postedBodies.length, 1);
     const out = lastJson();
     assert.equal(out.code, "price_above_max");
@@ -161,13 +161,13 @@ describe("buy and renew against a stubbed API", () => {
 
   it("--max-price replaces the renewal ceiling", async () => {
     reset(() => json(renewed));
-    await renew("a.dev", { years: "3", json: true, maxPrice: "160" });
+    await renew("a.dev", { years: "3", json: true, yes: true, maxPrice: "160" });
     assert.equal(postedBodies[0].max_price, 160);
   });
 
   it("a renewal without a known price leaves the ceiling to the server", async () => {
     reset(() => json(renewed), null);
-    await renew("a.dev", { json: true });
+    await renew("a.dev", { json: true, yes: true });
     assert.deepEqual(postedBodies, [{ years: 1 }]);
   });
 

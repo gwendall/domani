@@ -1,7 +1,6 @@
 import { apiRequest } from "../api.js";
 import pc from "picocolors";
-import { confirm, isCancel } from "@clack/prompts";
-import { S, fmt, heading, row, blank, createSpinner, openUrl, fail, jsonOut } from "../ui.js";
+import { S, fmt, heading, row, blank, createSpinner, openUrl, fail, jsonOut, requireConfirm } from "../ui.js";
 
 export async function cardList(options: { json?: boolean; fields?: string }): Promise<void> {
   const s = createSpinner(!options.json);
@@ -87,13 +86,12 @@ export async function cardAdd(options?: { json?: boolean; fields?: string }): Pr
 }
 
 export async function cardRemove(options?: { json?: boolean; yes?: boolean; fields?: string }): Promise<void> {
-  if (!options?.yes && !options?.json) {
-    const ok = await confirm({ message: "Remove your saved payment method?" });
-    if (isCancel(ok) || !ok) {
-      console.log(`  ${pc.dim("Cancelled.")}`);
-      return;
-    }
-  }
+  const confirmed = await requireConfirm(
+    "Remove your saved payment method?",
+    options ?? {},
+    "Re-run with --yes to confirm removing your saved payment method.",
+  );
+  if (!confirmed) return;
 
   const s = createSpinner(!options?.json);
   s.start("Removing payment method");

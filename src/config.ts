@@ -15,8 +15,31 @@ function configFile(): string {
 // Allow --api-url global override
 let apiUrlOverride: string | undefined;
 
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
+
+export function validateApiUrl(raw: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new Error(`Invalid --api-url: "${raw}" is not a valid URL`);
+  }
+  if (parsed.search || parsed.hash) {
+    throw new Error(`Invalid --api-url: "${raw}" must not contain query parameters or fragments`);
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (parsed.protocol === "https:") {
+    // OK
+  } else if (parsed.protocol === "http:" && LOOPBACK_HOSTS.has(host)) {
+    // Allowed for local dev / mock testing on loopback
+  } else {
+    throw new Error(`Refusing insecure --api-url "${raw}": HTTPS is required for non-loopback hosts`);
+  }
+  return raw.replace(/\/+$/, "");
+}
+
 export function setApiUrlOverride(url: string): void {
-  apiUrlOverride = url;
+  apiUrlOverride = validateApiUrl(url);
 }
 
 const CHECK_INTERVAL = 24 * 60 * 60 * 1000; // 24h

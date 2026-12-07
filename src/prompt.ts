@@ -13,11 +13,13 @@ interface Domain {
  * In non-TTY mode, fails with a clear error instead of blocking.
  * Exits if user cancels or has no domains.
  */
-export async function pickDomain(): Promise<string> {
+export async function pickDomain(commandName?: string): Promise<string> {
   // Non-TTY: can't show interactive prompt - fail with actionable error
   if (!isTTY) {
+    const argvCmd = process.argv.slice(2).find((arg) => !arg.startsWith("-"));
+    const cmd = commandName || argvCmd || "status";
     fail("Missing required argument: domain", {
-      hint: "Pass the domain as an argument, e.g. 'domani settings example.com'",
+      hint: `Pass the domain as an argument, e.g. 'domani ${cmd} example.com'`,
       code: "missing_argument",
       json: true,
     });

@@ -1,11 +1,10 @@
 import { apiRequest } from "../api.js";
-import { confirm as clackConfirm } from "@clack/prompts";
 import pc from "picocolors";
-import { S, fmt, heading, row, blank, hintCommand, createSpinner, jsonOut, skipConfirm, dryRunOut, fail, asAccount } from "../ui.js";
+import { S, fmt, heading, row, blank, hintCommand, createSpinner, jsonOut, requireConfirm, dryRunOut, fail, asAccount } from "../ui.js";
 import { actingAsLabel } from "../config.js";
 import { requireValidDomain } from "../validate.js";
 import { pickDomain } from "../prompt.js";
-import { acceptNewPrice, parseMaxPrice, priceToAccept, roundToCent } from "../max-price.js";
+import { acceptNewPrice, acceptPriceHint, parseMaxPrice, priceToAccept, roundToCent } from "../max-price.js";
 import { parseYears, yearsLabel } from "../term.js";
 
 export async function renew(
@@ -48,21 +47,28 @@ export async function renew(
   // The renewal charges nothing above the total shown, unless --max-price says otherwise.
   let ceiling = requested ?? total;
 
+  if (requested !== undefined && total !== undefined && total > requested) {
+    fail(`Renewal of ${domain} is $${total.toFixed(2)}, above --max-price $${requested.toFixed(2)}. Nothing was charged.`, {
+      code: "price_above_max",
+      hint: acceptPriceHint(total),
+      data: { price: total, max_price: requested },
+      json: options.json,
+      fields: options.fields,
+    });
+  }
+
   if (options.dryRun) {
     return dryRunOut("renew", { domain, years, price: total, currency: "USD", max_price: ceiling, acting_as: actingAsLabel() }, options.json, options.fields);
   }
 
-  if (!skipConfirm(options)) {
-    const ok = await clackConfirm({
-      message: total !== undefined
-        ? `Renew ${pc.bold(domain)} for ${term} for ${fmt.price(total.toFixed(2))}${asAccount()}?`
-        : `Renew ${pc.bold(domain)} for ${term}${asAccount()}? You will be charged.`,
-    });
-    if (!ok || typeof ok === "symbol") {
-      console.log(`  ${pc.dim("Cancelled.")}`);
-      return;
-    }
-  }
+  const confirmed = await requireConfirm(
+    total !== undefined
+      ? `Renew ${pc.bold(domain)} for ${term} for ${fmt.price(total.toFixed(2))}${asAccount()}?`
+      : `Renew ${pc.bold(domain)} for ${term}${asAccount()}? You will be charged.`,
+    options,
+    `Re-run with --yes to renew ${domain} (or --dry-run to preview without charging).`,
+  );
+  if (!confirmed) return;
 
   let res: Response;
   let data;

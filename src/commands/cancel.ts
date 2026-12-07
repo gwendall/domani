@@ -1,8 +1,14 @@
 import { apiRequest } from "../api.js";
 import pc from "picocolors";
-import { S, blank, createSpinner, fail, jsonOut } from "../ui.js";
+import { S, blank, createSpinner, fail, jsonOut, requireConfirm, asAccount } from "../ui.js";
 
-export async function cancel(options?: { json?: boolean; fields?: string }): Promise<void> {
+export async function cancel(options?: { json?: boolean; yes?: boolean; fields?: string }): Promise<void> {
+  const confirmed = await requireConfirm(
+    `Cancel your paid subscription${asAccount()}? Access continues until the end of the billing period.`,
+    options ?? {},
+    "Re-run with --yes to confirm subscription cancellation.",
+  );
+  if (!confirmed) return;
   const s = createSpinner(!options?.json);
   s.start("Cancelling subscription");
 

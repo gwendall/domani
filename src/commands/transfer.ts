@@ -1,21 +1,35 @@
 import { apiRequest } from "../api.js";
-import { confirm as clackConfirm, text, isCancel } from "@clack/prompts";
+import { text, isCancel } from "@clack/prompts";
 import pc from "picocolors";
-import { S, fmt, heading, row, blank, hintCommand, createSpinner, jsonOut, skipConfirm, dryRunOut, fail, asAccount } from "../ui.js";
+import { S, fmt, heading, row, blank, hintCommand, createSpinner, jsonOut, requireConfirm, dryRunOut, fail, asAccount } from "../ui.js";
 import { actingAsLabel } from "../config.js";
 import { requireValidDomain } from "../validate.js";
 import { APP_DOMAIN } from "../brand.js";
 import { waitForEligibility } from "../transfer-eligibility.js";
 import { renderExitGuidance } from "../guidance.js";
+import { acceptPriceHint, parseMaxPrice } from "../max-price.js";
 
 const WATCH_INTERVAL_MS = 60_000;
 const WATCH_MAX_ATTEMPTS = 1440; // 24h at one check per minute
 
 export async function transfer(
   domain: string,
-  options: { authCode?: string; yes?: boolean; watch?: boolean; dryRun?: boolean; json?: boolean; fields?: string }
+  options: { authCode?: string; authCodeEnv?: string; maxPrice?: string; yes?: boolean; watch?: boolean; dryRun?: boolean; json?: boolean; fields?: string }
 ): Promise<void> {
   requireValidDomain(domain, options);
+  const maxPrice = parseMaxPrice(options.maxPrice, options);
+  if (options.authCodeEnv) {
+    const fromEnv = process.env[options.authCodeEnv]?.trim();
+    if (!fromEnv) {
+      fail(`Environment variable ${options.authCodeEnv} is not set or empty`, {
+        hint: `Set ${options.authCodeEnv} before running domani transfer.`,
+        code: "validation_error",
+        json: options.json,
+        fields: options.fields,
+      });
+    }
+    options.authCode = fromEnv;
+  }
   const s = createSpinner(!options.json);
 
   // Inspect registrar and DNS continuity before asking for an EPP code.
@@ -115,12 +129,24 @@ export async function transfer(
     s.stop(`${S.success} Eligible for transfer`);
   }
 
+  const transferPrice = typeof check.options?.transfer?.price === "number" ? check.options.transfer.price : undefined;
+  if (maxPrice !== undefined && transferPrice !== undefined && transferPrice > maxPrice) {
+    fail(`Transfer of ${domain} is $${transferPrice.toFixed(2)}, above --max-price $${maxPrice.toFixed(2)}. Nothing was charged.`, {
+      code: "price_above_max",
+      hint: acceptPriceHint(transferPrice),
+      data: { price: transferPrice, max_price: maxPrice },
+      json: options.json,
+      fields: options.fields,
+    });
+  }
+
   if (options.dryRun) {
     return dryRunOut("transfer", {
       domain,
       eligible: true,
       price: check.options.transfer.price,
       currency: check.options.transfer.currency || "USD",
+      ...(maxPrice !== undefined ? { max_price: maxPrice } : {}),
       includes_renewal: check.options.transfer.includes_renewal !== false,
       preserves_nameservers: true,
       migrates_dns: false,
@@ -131,7 +157,7 @@ export async function transfer(
     }, options.json, options.fields);
   }
 
-  if (!skipConfirm(options)) {
+  if (!options.yes && !options.json && process.stdout.isTTY) {
     heading("Transfer Safety Plan");
     row("Registrar", check.current.registrar || "Unknown");
     row("DNS provider", check.current.dns_provider);
@@ -139,15 +165,14 @@ export async function transfer(
     row("DNSSEC", check.current.dnssec_enabled ? pc.yellow("Enabled, DS will be verified") : "Not enabled");
     row("DNS migration", "Not requested");
     blank();
-    const price = check.options.transfer.price != null ? ` for ${fmt.price(check.options.transfer.price.toFixed(2))}` : "";
-    const ok = await clackConfirm({
-      message: `Transfer ${pc.bold(domain)} to ${APP_DOMAIN}${price}${asAccount()}? Nameservers stay unchanged and ${check.options.transfer.includes_renewal === false ? "no year is added: the domain keeps its expiry date" : "1 year is included"}.`,
-    });
-    if (!ok || typeof ok === "symbol") {
-      console.log(`  ${pc.dim("Cancelled.")}`);
-      return;
-    }
   }
+  const price = check.options.transfer.price != null ? ` for ${fmt.price(check.options.transfer.price.toFixed(2))}` : "";
+  const confirmed = await requireConfirm(
+    `Transfer ${pc.bold(domain)} to ${APP_DOMAIN}${price}${asAccount()}? Nameservers stay unchanged and ${check.options.transfer.includes_renewal === false ? "no year is added: the domain keeps its expiry date" : "1 year is included"}.`,
+    options,
+    `Re-run with --yes to transfer ${domain} (or --dry-run to preview without charging).`,
+  );
+  if (!confirmed) return;
 
   if (!options.authCode) {
     if (options.json || !process.stdout.isTTY) {

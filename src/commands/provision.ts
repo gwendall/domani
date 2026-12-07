@@ -1,6 +1,6 @@
 import { apiRequest } from "../api.js";
 import pc from "picocolors";
-import { fmt, heading, row, blank, hint, createSpinner, jsonOut, dryRunOut, fail } from "../ui.js";
+import { fmt, heading, row, blank, hint, createSpinner, jsonOut, dryRunOut, fail, requireConfirm, asAccount } from "../ui.js";
 import { requireValidDomain } from "../validate.js";
 import { resolveProvisionWebhook } from "../provision-webhook.js";
 import { acceptPriceHint, parseMaxPrice, priceToAccept } from "../max-price.js";
@@ -28,6 +28,7 @@ export async function provision(
     apiKeyEnv?: string;
     json?: boolean;
     fields?: string;
+    yes?: boolean;
     dryRun?: boolean;
   }
 ): Promise<void> {
@@ -60,6 +61,13 @@ export async function provision(
     dryRunOut(`POST /api/agents/provision`, previewBody, options.json, options.fields);
     return;
   }
+
+  const confirmed = await requireConfirm(
+    `Provision ${pc.bold(domain)}${asAccount()} (registers domain if needed, creates mailbox and webhook)?`,
+    options,
+    `Re-run with --yes to provision ${domain} (or --dry-run to preview without charging).`,
+  );
+  if (!confirmed) return;
 
   const s = createSpinner(!options.json);
   s.start(`Provisioning ${fmt.domain(domain)}`);

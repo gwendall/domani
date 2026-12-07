@@ -1,10 +1,10 @@
 import { apiRequest } from "../api.js";
-import { confirm as clackConfirm, select, isCancel, text, type TextOptions } from "@clack/prompts";
+import { select, isCancel, text, type TextOptions } from "@clack/prompts";
 import pc from "picocolors";
-import { S, fmt, blank, hintCommand, createSpinner, createProgressTable, jsonOut, skipConfirm, dryRunOut, fail, isTTY, asAccount } from "../ui.js";
+import { S, fmt, blank, hintCommand, createSpinner, createProgressTable, jsonOut, requireConfirm, dryRunOut, fail, isTTY, asAccount } from "../ui.js";
 import { actingAsLabel } from "../config.js";
 import { requireValidDomain, requireValidDomains } from "../validate.js";
-import { acceptNewPrice, parseMaxPrice, priceToAccept, roundToCent } from "../max-price.js";
+import { acceptNewPrice, acceptPriceHint, parseMaxPrice, priceToAccept, roundToCent } from "../max-price.js";
 import { renewalDiffers } from "../per-year.js";
 import { belowMinimum, longerTerms, termFields, termOf, termPhrase, termPrice, yearsLabel, type PriceQuote } from "../term.js";
 import { failBelowMinimum, failBuy, requestedYears } from "./buy-term.js";
@@ -142,7 +142,20 @@ async function buySingle(domain: string, options: BuyOptions): Promise<void> {
   if (refusal) failBelowMinimum([refusal], false, options);
 
   // The buy charges nothing above the total shown for the term, unless --max-price says otherwise.
-  let ceiling = requested ?? (term.total !== undefined ? roundToCent(term.total) : undefined);
+  const quotedTotal = term.total !== undefined
+    ? roundToCent(term.total)
+    : (typeof searchData.price === "number" ? roundToCent(searchData.price * term.years) : undefined);
+  let ceiling = requested ?? quotedTotal;
+
+  if (requested !== undefined && quotedTotal !== undefined && quotedTotal > requested) {
+    fail(`${domain} is quoted at $${quotedTotal.toFixed(2)}, above --max-price $${requested.toFixed(2)}. Nothing was charged.`, {
+      code: "price_above_max",
+      hint: acceptPriceHint(quotedTotal),
+      data: { price: quotedTotal, max_price: requested },
+      json: options.json,
+      fields: options.fields,
+    });
+  }
 
   if (options.dryRun) {
     return dryRunOut("buy", {
@@ -158,15 +171,12 @@ async function buySingle(domain: string, options: BuyOptions): Promise<void> {
     }, options.json, options.fields);
   }
 
-  if (!skipConfirm(options)) {
-    const ok = await clackConfirm({
-      message: `Purchase ${pc.bold(domain)} ${pc.green(termPhrase(searchData, term))}${asAccount()}?`,
-    });
-    if (!ok || typeof ok === "symbol") {
-      console.log(`  ${pc.dim("Cancelled.")}`);
-      return;
-    }
-  }
+  const confirmed = await requireConfirm(
+    `Purchase ${pc.bold(domain)} ${pc.green(termPhrase(searchData, term))}${asAccount()}?`,
+    options,
+    `Re-run with --yes to purchase ${domain} (or --dry-run to preview without charging).`,
+  );
+  if (!confirmed) return;
 
   const label = (total: number | undefined) => `Purchasing ${fmt.domain(domain)} for ${yearsLabel(term.years)}${total !== undefined ? `: ${fmt.price(total.toFixed(2))}` : ""}`;
   let outcome = await purchaseOne(domain, years, ceiling, label(term.total), options);
@@ -245,7 +255,19 @@ async function buyBulk(domains: string[], options: BuyOptions): Promise<void> {
   }
 
   // The buy charges nothing above the total shown; a name shown without a price leaves the ceiling to the server.
-  let ceiling = requested ?? (available.every((c) => c.term.total !== undefined) ? total : undefined);
+  const allPriced = available.every((c) => c.term.total !== undefined || typeof c.price === "number");
+  const computedTotal = roundToCent(available.reduce((sum, c) => sum + (c.term.total ?? (typeof c.price === "number" ? c.price * c.term.years : 0)), 0));
+  let ceiling = requested ?? (allPriced ? computedTotal : undefined);
+
+  if (requested !== undefined && allPriced && computedTotal > requested) {
+    fail(`Total is $${computedTotal.toFixed(2)}, above --max-price $${requested.toFixed(2)}. Nothing was charged.`, {
+      code: "price_above_max",
+      hint: acceptPriceHint(computedTotal),
+      data: { price: computedTotal, max_price: requested },
+      json: options.json,
+      fields: options.fields,
+    });
+  }
 
   if (options.dryRun) {
     return dryRunOut("buy_bulk", {
@@ -258,15 +280,12 @@ async function buyBulk(domains: string[], options: BuyOptions): Promise<void> {
   }
 
   // 2. Confirm
-  if (!skipConfirm(options)) {
-    const ok = await clackConfirm({
-      message: `Purchase ${pc.bold(String(available.length))} domain${available.length > 1 ? "s" : ""} for ${fmt.price(total.toFixed(2))}${longerTerms(available)}${thenRenews}${asAccount()}?`,
-    });
-    if (!ok || typeof ok === "symbol") {
-      console.log(`  ${pc.dim("Cancelled.")}`);
-      return;
-    }
-  }
+  const confirmed = await requireConfirm(
+    `Purchase ${pc.bold(String(available.length))} domain${available.length > 1 ? "s" : ""} for ${fmt.price(total.toFixed(2))}${longerTerms(available)}${thenRenews}${asAccount()}?`,
+    options,
+    "Re-run with --yes to confirm this bulk purchase (or --dry-run to preview without charging).",
+  );
+  if (!confirmed) return;
 
   // 3. Buy via bulk API
   blank();

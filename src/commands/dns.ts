@@ -1,6 +1,6 @@
 import { apiRequest } from "../api.js";
 import pc from "picocolors";
-import { S, fmt, heading, row, blank, hintCommand, table, createSpinner, jsonOut, dryRunOut, fail } from "../ui.js";
+import { S, fmt, heading, row, blank, hintCommand, table, createSpinner, jsonOut, dryRunOut, fail, requireConfirm } from "../ui.js";
 import { requireValidDomain } from "../validate.js";
 import { pickDomain } from "../prompt.js";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -36,7 +36,7 @@ export async function dns(
   typeArg?: string,
   nameArg?: string,
   valueArg?: string,
-  options?: { dryRun?: boolean; json?: boolean; fields?: string; type?: string; name?: string; value?: string; file?: string }
+  options?: { yes?: boolean; dryRun?: boolean; json?: boolean; fields?: string; type?: string; name?: string; value?: string; file?: string }
 ): Promise<void> {
   if (!domain) domain = await pickDomain();
   requireValidDomain(domain, options);
@@ -185,6 +185,13 @@ export async function dns(
         record: { type: type.toUpperCase(), name },
       }, jsonOutput, options?.fields);
     }
+
+    const confirmed = await requireConfirm(
+      `Delete ${pc.yellow(type.toUpperCase())} ${name} on ${fmt.domain(domain)}?`,
+      { yes: options?.yes, json: jsonOutput, fields: options?.fields },
+      `Re-run with --yes to delete ${type.toUpperCase()} ${name} on ${domain} (or --dry-run to preview).`,
+    );
+    if (!confirmed) return;
 
     const s = createSpinner(!jsonOutput);
     s.start(`Deleting ${pc.yellow(type.toUpperCase())} ${name}`);

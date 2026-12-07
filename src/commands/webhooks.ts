@@ -128,6 +128,34 @@ async function listWebhooks(json?: boolean, fields?: string): Promise<void> {
 
 // ── Create ────────────────────────────────────────────
 
+function validateWebhookUrl(raw: string): string | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return `Invalid webhook URL: "${raw}"`;
+  }
+  if (parsed.protocol !== "https:") {
+    return `Webhook URL must use https:// (got "${parsed.protocol}")`;
+  }
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (
+    host === "localhost"
+    || host === "::1"
+    || host.endsWith(".localhost")
+    || host.endsWith(".local")
+    || /^127\./.test(host)
+    || /^10\./.test(host)
+    || /^169\.254\./.test(host)
+    || /^192\.168\./.test(host)
+    || /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
+    || host === "0.0.0.0"
+  ) {
+    return `Webhook URL host "${host}" is not allowed (private or loopback address)`;
+  }
+  return null;
+}
+
 async function createWebhook(options: {
   dryRun?: boolean;
   json?: boolean;
@@ -140,6 +168,10 @@ async function createWebhook(options: {
 }): Promise<void> {
   if (!options.url) {
     fail("URL required", { hint: "Usage: domani webhooks create --url https://example.com/hook --events domain.purchased,dns.updated", code: "validation_error", json: options.json, fields: options.fields });
+  }
+  const urlErr = validateWebhookUrl(options.url);
+  if (urlErr) {
+    fail(urlErr, { hint: "Use a public https:// webhook endpoint URL.", code: "validation_error", json: options.json, fields: options.fields });
   }
   if (!options.events) {
     fail("Events required", { hint: "Usage: domani webhooks create --url https://... --events domain.purchased,dns.updated\nRun 'domani webhooks events' to see available event types.", code: "validation_error", json: options.json, fields: options.fields });
